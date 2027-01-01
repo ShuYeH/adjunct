@@ -24,7 +24,6 @@ class _FeedExtractor(discovery.Extractor):
     def __init__(self, base: str) -> None:
         super().__init__(base)
         self.anchor: dict[str, str] | None = None
-        self.added: set[str] = set()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag.lower() == "a" and self.anchor is None:
@@ -64,18 +63,6 @@ class _FeedExtractor(discovery.Extractor):
             None,
         )
 
-    def _append(self, attrs: dict[str, str]) -> None:
-        if (
-            attrs["rel"] in ("alternate", "feed")
-            and "type" in attrs
-            and attrs["type"].lower() in _ACCEPTABLE
-            and "href" in attrs
-            and attrs["href"] not in self.added
-        ):
-            del attrs["rel"]
-            super()._append(attrs)
-            self.added.add(attrs["href"])
-
 
 def discover_feeds(url: str) -> list[dict[str, str]]:
     """Discover any feeds at the given URL.
@@ -89,4 +76,17 @@ def discover_feeds(url: str) -> list[dict[str, str]]:
 
     """
     links, _ = discovery.fetch_meta(url, _FeedExtractor)
-    return sorted(links, key=(lambda feed: _ORDER[feed["type"]]))
+    # Deduplicate HTTP and HTML links after resolving their URLs.
+    feeds: dict[str, dict[str, str]] = {}
+    for link in links:
+        href = link.get("href")
+        if href is None or href in feeds:
+            continue
+        mime_type = link.get("type", "").lower()
+        if mime_type not in _ORDER or link.get("rel", "").lower() not in ("alternate", "feed"):
+            continue
+        feed = link.copy()
+        del feed["rel"]
+        feed["type"] = mime_type
+        feeds[href] = feed
+    return sorted(feeds.values(), key=lambda feed: _ORDER[feed["type"]])
