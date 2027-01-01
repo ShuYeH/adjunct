@@ -18,6 +18,14 @@ _GUESSES = {
 }
 
 
+def _is_feed(link: dict[str, str]) -> bool:
+    return (
+        "href" in link
+        and link.get("type", "").lower() in _ORDER
+        and any(rel in ("alternate", "feed") for rel in link.get("rel", "").lower().split())
+    )
+
+
 class _FeedExtractor(discovery.Extractor):
     """Extract any links or anchors that look like they might refer to feeds."""
 
@@ -63,6 +71,10 @@ class _FeedExtractor(discovery.Extractor):
             None,
         )
 
+    def _append(self, attrs: dict[str, str]) -> None:
+        if _is_feed(attrs):
+            super()._append(attrs)
+
 
 def discover_feeds(url: str) -> list[dict[str, str]]:
     """Discover any feeds at the given URL.
@@ -76,17 +88,13 @@ def discover_feeds(url: str) -> list[dict[str, str]]:
 
     """
     links, _ = discovery.fetch_meta(url, _FeedExtractor)
-    # Deduplicate HTTP and HTML links after resolving their URLs.
+    # HTTP Link headers bypass _FeedExtractor.
+    candidates = (link for link in links if _is_feed(link))
+    # Prefer the highest-priority link and fill in missing attributes from duplicates.
     feeds: dict[str, dict[str, str]] = {}
-    for link in links:
-        href = link.get("href")
-        if href is None or href in feeds:
-            continue
-        mime_type = link.get("type", "").lower()
-        if mime_type not in _ORDER or link.get("rel", "").lower() not in ("alternate", "feed"):
-            continue
-        feed = link.copy()
-        del feed["rel"]
-        feed["type"] = mime_type
-        feeds[href] = feed
-    return sorted(feeds.values(), key=lambda feed: _ORDER[feed["type"]])
+    for link in sorted(candidates, key=lambda link: _ORDER[link["type"].lower()]):
+        feed = feeds.setdefault(link["href"], {"type": link["type"].lower()})
+        for name, value in link.items():
+            if name != "rel":
+                feed.setdefault(name, value)
+    return list(feeds.values())
